@@ -3,6 +3,7 @@ import logging
 from enocean.protocol.packet import PACKET, Packet
 
 from src import esp3_tcp_com
+from src import tcp_transport
 
 
 def _build_radio_frame():
@@ -47,7 +48,7 @@ def _run_with_chunks(monkeypatch, chunks):
     def callback(packet):
         received.append(packet)
 
-    monkeypatch.setattr(esp3_tcp_com.socket, "socket", FakeSocket)
+    monkeypatch.setattr(tcp_transport.socket, "socket", FakeSocket)
     monkeypatch.setattr(esp3_tcp_com.select, "select", select_ready)
 
     communicator = esp3_tcp_com.TCP2SerialCommunicator(
@@ -89,17 +90,13 @@ def test_tcp_communicator_ignores_keep_alive_message(monkeypatch):
 
 def test_tcp_communicator_discards_partial_frame_when_reconnecting(monkeypatch):
     frame = _build_radio_frame()
-    connections = iter([[b"\x55\xff\xff\x00"], [frame]])
-    first_socket = None
+    connections = iter([[b"\x55\xff\xff\x00", b""], [frame]])
     received = []
     communicator = None
 
     class FakeSocket:
         def __init__(self, *_args):
-            nonlocal first_socket
             self.chunks = next(connections)
-            if first_socket is None:
-                first_socket = self
 
         def connect(self, _address):
             pass
@@ -120,8 +117,6 @@ def test_tcp_communicator_discards_partial_frame_when_reconnecting(monkeypatch):
         active_socket = readable[0]
         if active_socket.chunks:
             return readable, [], []
-        if active_socket is first_socket:
-            raise OSError("simulated connection failure")
         communicator._stop_flag.set()
         return [], [], []
 
@@ -129,7 +124,7 @@ def test_tcp_communicator_discards_partial_frame_when_reconnecting(monkeypatch):
         received.append(packet)
         communicator._stop_flag.set()
 
-    monkeypatch.setattr(esp3_tcp_com.socket, "socket", FakeSocket)
+    monkeypatch.setattr(tcp_transport.socket, "socket", FakeSocket)
     monkeypatch.setattr(esp3_tcp_com.select, "select", select_ready)
     monkeypatch.setattr(esp3_tcp_com.time, "sleep", lambda _seconds: None)
 

@@ -1,5 +1,4 @@
 import asyncio
-import socket
 import time
 import logging
 import select
@@ -12,8 +11,10 @@ from zeroconf import ServiceBrowser, Zeroconf, ServiceStateChange
 ## only for debug
 if __name__ == '__main__':
     from esp3_serial_com import ESP3SerialCommunicator
+    from tcp_transport import TCPTransportMixin
 else:
     from .esp3_serial_com import ESP3SerialCommunicator
+    from .tcp_transport import TCPTransportMixin
 
 
 def detect_lan_gateways() -> list[str]:
@@ -48,11 +49,7 @@ def detect_lan_gateways() -> list[str]:
     return result
 
 
-class TCP2SerialCommunicator(ESP3SerialCommunicator):
-    
-    KEEP_ALIVE_MESSAGES = [
-        b'IM2M'     # keep-alive-message for PioTek LAN Gateway
-        ]
+class TCP2SerialCommunicator(TCPTransportMixin, ESP3SerialCommunicator):
 
     def __init__(self, 
         host:str, 
@@ -78,12 +75,12 @@ class TCP2SerialCommunicator(ESP3SerialCommunicator):
         """
         
         self._tcp_keep_alive_timeout = tcp_keep_alive_timeout
-        self._tcp_connection_timeout = tcp_connection_timeout
         self.__recon_time = reconnection_timeout
         self.esp2_translation_enabled = esp2_translation_enabled
         self._outside_callback = callback
         self._auto_reconnect = auto_reconnect
 
+        self._init_tcp_transport(host, port, tcp_connection_timeout)
         super(TCP2SerialCommunicator, self).__init__(
             filename = None, 
             logger = logger, 
@@ -93,24 +90,10 @@ class TCP2SerialCommunicator(ESP3SerialCommunicator):
             esp2_translation_enabled = esp2_translation_enabled, 
             auto_reconnect = auto_reconnect)
 
-        self._host = host
-        self._port = port
         self.log = logger
 
         self.daemon = True
-        self.__ser = None
 
-
-    @property
-    def host(self):
-        return self._host
-
-    @property
-    def port(self):
-        return self._port
-
-    def set_auto_reconnect(self, enabled:bool):
-        self._auto_reconnect = enabled
 
     def _test_connection(self):
         # for i in range(5):
@@ -127,15 +110,9 @@ class TCP2SerialCommunicator(ESP3SerialCommunicator):
         while not self._stop_flag.is_set():
             try:
                 # Initialize serial port
-                if self.__ser is None:
-                    
-                    self.__ser = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-                    self.__ser.connect((self._host, self._port))
+                if self._tcp_socket is None:
                     self._buffer = bytearray()
-                    if self._auto_reconnect:
-                        self.__ser.settimeout(self._tcp_connection_timeout)
-                    else:
-                        self.__ser.settimeout(None)
+                    self._open_tcp_connection()
 
                     self.log.info(f"Established TCP connection to {self._host}:{self._port} (blocking: {not self._auto_reconnect}, tcp timeout: {self._tcp_connection_timeout} sec, serial timeout: {self._tcp_keep_alive_timeout} sec)")
                     
@@ -151,15 +128,15 @@ class TCP2SerialCommunicator(ESP3SerialCommunicator):
                     if not packet:
                         break
                     self.log.debug("send msg: %s", packet)
-                    self.__ser.sendall( bytearray(packet.build()) )
+                    self._send_tcp(bytearray(packet.build()))
 
                 
                 # Read chars from serial port as hex numbers
                 # prevent to block recv operation
-                ready_to_read, _, _ = select.select([self.__ser], [], [], 1) # timeout 1sec
+                ready_to_read, _, _ = select.select([self._tcp_socket], [], [], 1) # timeout 1sec
 
                 if ready_to_read:
-                    data = self.__ser.recv(1024)
+                    data = self._recv_tcp(1024)
                     # print(hex(int.from_bytes(data, "big")))
                     if data not in self.KEEP_ALIVE_MESSAGES:
                         self._buffer.extend(data)
@@ -172,9 +149,7 @@ class TCP2SerialCommunicator(ESP3SerialCommunicator):
                 self._fire_status_change_handler(connected=False)
                 self.is_serial_connected.clear()
                 self.log.exception(e)
-                if self.__ser is not None:
-                    self.__ser.close()
-                self.__ser = None
+                self._close_tcp_connection()
                 if self._auto_reconnect:
                     self.log.info("TCP2Serial communication crashed. Wait %s seconds for reconnection.", self.__recon_time)
                     time.sleep(self.__recon_time)
@@ -182,9 +157,7 @@ class TCP2SerialCommunicator(ESP3SerialCommunicator):
                     self.log.debug(f"auto-reconnect is disabled ({self._auto_reconnect})")
                     self._stop_flag.set()
 
-        if self.__ser is not None:
-            self.__ser.close()
-            self.__ser = None
+        self._close_tcp_connection()
         self.is_serial_connected.clear()
         self._fire_status_change_handler(connected=False)
         self.logger.info('TCP2SerialCommunicator stopped')
@@ -194,7 +167,8 @@ class TCP2SerialCommunicator(ESP3SerialCommunicator):
         if self._auto_reconnect:
             if time.time() - self.last_message_received > self._tcp_keep_alive_timeout:  # after 10s without receiving something disconnect
                 self.last_message_received = 0
-                self.__ser.close()
+                self._close_tcp_connection()
+                raise ConnectionError("TCP application keep-alive timed out")
             elif self.transmit.empty() and time.time() - self.last_message_received > self._tcp_keep_alive_timeout -1:
                 self.log.debug(f"Request base id to check if connection is still alive.")
                 self.transmit.put(Packet(PACKET.COMMON_COMMAND, data=[0x08]))

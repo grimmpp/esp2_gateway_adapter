@@ -1,0 +1,25 @@
+# name|expected parser result|ESP3 wire telegram (hex)
+truncated-sync|INCOMPLETE|55
+truncated-header|INCOMPLETE|5500070701
+truncated-before-data-crc|INCOMPLETE|55000707017af630ffd630013000ffffffffff00
+bad-header-crc|CRC_MISMATCH|55000707017bf630ffd630013000ffffffffff00c9
+bad-data-crc|CRC_MISMATCH|55000707017af630ffd630013000ffffffffff00c8
+rps-short-payload|OK|550006070111f630ffd6300100ffffffffff006c
+rps-long-payload|OK|55000807013df630ffd63001300000ffffffffff00e2
+1bs-short-payload|CRC_MISMATCH|550006070111d538ffd6300100ffffffffff00cf
+1bs-long-payload|OK|55000807013dd538ffd63001300000ffffffffff00c5
+4bs-short-payload|OK|550009070156a501020308ffd6300100ffffffffff00a4
+4bs-long-payload|OK|55000b070180a501020308ffd63001300000ffffffffff00a7
+unknown-rorg|OK|55000707017a0130ffd630013000ffffffffff00c4
+msc-rorg|OK|55000d0701fdd100d0ff000004f5042d8ecc0000ffffffffff00fb
+vld-rorg|OK|55000a0701ebd201020304ffd630013000ffffffffff00d9
+reserved-subtelegram|OK|55000707017af630ffd630013004ffffffffff00bc
+secured-radio-telegram|OK|55000707017af630ffd630013000ffffffffff01ce
+error-response|OK|5500030002b301010270
+response-data-length-1|OK|5500020002d8000107
+response-data-length-3|OK|5500040002a50001020348
+response-data-length-5|OK|550006000273000102030405bc
+response-data-length-31|OK|55002000024d00000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1ec7
+response-data-length-33|OK|55002200029b00000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20f2
+event-packet|OK|5500030004a101020348
+common-command|OK|5500030005a601020348

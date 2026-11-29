@@ -7,15 +7,22 @@ import serial
 import time
 import threading
 
-from typing import Callable, Union
+from typing import Callable, Optional, Union
 import queue
 
 from enocean.communicators.communicator import Communicator
-from enocean.protocol.packet import Packet, RadioPacket, RORG, PACKET, UTETeachInPacket
+from enocean.protocol.packet import Packet, RORG, PACKET, UTETeachInPacket
 from enocean.protocol.constants import PACKET, PARSE_RESULT, RETURN_CODE
 
 
-from eltakobus.message import ESP2Message, RPSMessage, Regular1BSMessage,  Regular4BSMessage, prettify
+from eltakobus.message import (
+    ESP2Message,
+    RPSMessage,
+    Regular1BSMessage,
+    Regular4BSMessage,
+    TeachIn4BSMessage2,
+    prettify,
+)
 from eltakobus.eep import CentralCommandSwitching, A5_38_08
 from eltakobus.util import b2s
 
@@ -80,25 +87,30 @@ class ESP3SerialCommunicator(Communicator):
         self.send(request)
 
     @classmethod
-    def convert_esp2_to_esp3_message(cls, message: ESP2Message) -> RadioPacket:
-        optional = []
+    def convert_esp2_to_esp3_message(cls, message: ESP2Message) -> Optional[Packet]:
         if isinstance(message, RPSMessage):
+            if len(message.data) != 1:
+                return None
             rorg = RORG.RPS
             data = [message.data[0]]
         elif isinstance(message, Regular1BSMessage):
+            if len(message.data) != 1:
+                return None
             rorg = RORG.BS1
             data = [message.data[0]]
-        elif isinstance(message, Regular4BSMessage):
+        elif isinstance(message, (Regular4BSMessage, TeachIn4BSMessage2)):
+            if len(message.data) != 4:
+                return None
             rorg = RORG.BS4
-            sub_tel = PACKET.RADIO_SUB_TEL if message.outgoing else 0 # 3 = send, 0 = receive
-            optional = [sub_tel,   # 3 = sender, 0 = receiver
-                        0xFF, 0xFF, 0xFF, 0xFF, # destination broadcast
-                        0xFF                    # wireless quality
-                        ]
             data = message.data
         else:
             return None
 
+        if len(message.address) != 4:
+            return None
+
+        sub_tel = PACKET.RADIO_SUB_TEL if message.outgoing else 0
+        optional = [sub_tel, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00]
         command=[rorg]
         command.extend(data)
         command.extend([x for x in message.address])
@@ -112,25 +124,33 @@ class ESP3SerialCommunicator(Communicator):
         return p
 
     @classmethod
-    def convert_esp3_to_esp2_message(cls, packet: RadioPacket) -> ESP2Message:
-        
-        if packet.rorg == RORG.RPS:
-            org = 0x05
-        elif packet.rorg == RORG.BS1:
-            org = 0x06
-        elif packet.rorg == RORG.BS4:
-            org = 0x07
-        elif not hasattr(packet, 'response'):
-            return None
-        ## repeater mode
-        elif packet.response == RETURN_CODE.OK and len(packet.response_data) == 2:
-            org = 0x99
-        ## base id
-        elif packet.response == RETURN_CODE.OK and len(packet.response_data) == 4:
-            org = 0x98
-        ## versions
-        elif packet.response == RETURN_CODE.OK and len(packet.response_data) == 32:
-            org = 0x8c
+    def convert_esp3_to_esp2_message(cls, packet: Packet) -> Optional[ESP2Message]:
+        if packet.packet_type == PACKET.RADIO:
+            if packet.optional and packet.optional[0] > PACKET.RADIO_SUB_TEL:
+                return None
+            if len(packet.optional) > 6 and packet.optional[6] != 0:
+                return None
+            if packet.rorg == RORG.RPS and len(packet.data) == 7:
+                org = 0x05
+            elif packet.rorg == RORG.BS1 and len(packet.data) == 7:
+                org = 0x06
+            elif packet.rorg == RORG.BS4 and len(packet.data) == 10:
+                org = 0x07
+            else:
+                return None
+        elif packet.packet_type == PACKET.RESPONSE:
+            if not packet.data or not hasattr(packet, "response"):
+                return None
+            if packet.response != RETURN_CODE.OK:
+                return None
+            if len(packet.response_data) == 2:
+                org = 0x99
+            elif len(packet.response_data) == 4:
+                org = 0x98
+            elif len(packet.response_data) == 32:
+                org = 0x8c
+            else:
+                return None
         else:
             return None
 
@@ -153,8 +173,17 @@ class ESP3SerialCommunicator(Communicator):
     
 
     def __callback_wrapper(self, msg: Packet):
-        if msg.packet_type == PACKET.RESPONSE and msg.data[0] != RETURN_CODE.OK:
-            self.logger.error(f"Received ESP3 response with return code {RETURN_CODE(msg.data[0]).name} ({msg.data[0]}) - {str(msg)} ")
+        if msg.packet_type == PACKET.RESPONSE and msg.data and msg.data[0] != RETURN_CODE.OK:
+            try:
+                return_code_name = RETURN_CODE(msg.data[0]).name
+            except ValueError:
+                return_code_name = "UNKNOWN"
+            self.logger.error(
+                "Received ESP3 response with return code %s (%s) - %s",
+                return_code_name,
+                msg.data[0],
+                msg,
+            )
             return
 
         if self._outside_callback:
@@ -167,7 +196,10 @@ class ESP3SerialCommunicator(Communicator):
                         if msg.packet_type == PACKET.RESPONSE and len(msg.response_data) == 0:
                             self.logger.debug("[ESP3SerialCommunicator] Received acknowledgement!")
                         else:
-                            self.logger.warn("[ESP3SerialCommunicator] Cannot convert to esp2 message (%s).", msg)
+                            self.logger.warning(
+                                "[ESP3SerialCommunicator] Cannot convert to esp2 message (%s).",
+                                msg,
+                            )
                     else:
                         self._outside_callback(esp2_msg)
 
@@ -183,7 +215,14 @@ class ESP3SerialCommunicator(Communicator):
         if self.esp2_translation_enabled:
             if not isinstance(packet, Packet):
                 esp3_msg = ESP3SerialCommunicator.convert_esp2_to_esp3_message(packet)
-                self.logger.info(f"Converted esp2 ({str(packet)} - {b2s(packet.serialize())}) message to esp3 ({str(esp3_msg)} - {b2s(esp3_msg.build())})")
+                if esp3_msg is not None:
+                    self.logger.info(
+                        "Converted esp2 (%s - %s) message to esp3 (%s - %s)",
+                        packet,
+                        b2s(packet.serialize()),
+                        esp3_msg,
+                        b2s(esp3_msg.build()),
+                    )
             else:
                 esp3_msg = packet
             
@@ -217,8 +256,15 @@ class ESP3SerialCommunicator(Communicator):
                     self.logger.debug("send msg: %s", packet)
                     self.__ser.write(bytearray(packet.build()))
 
-                # Read chars from serial port as hex numbers
-                self._buffer.extend(bytearray(self.__ser.read(16)))
+                # A timeout is represented by b"". Some pyserial/Python
+                # combinations can also raise SerialException for a transient
+                # empty read; neither means that the serial connection is gone.
+                try:
+                    data = self.__ser.read(16)
+                    if data:
+                        self._buffer.extend(bytearray(data))
+                except serial.SerialException:
+                    pass
                 self.parse()
                 time.sleep(0)
 

@@ -1,0 +1,9 @@
+# name|ESP2 parser class|ESP2 wire telegram (hex)
+bad-preamble|ESP2Message|005a0b0530000000ffd630013076
+bad-checksum|ESP2Message|a55a0b0530000000ffd630013077
+short-frame|ESP2Message|a55a0b0530000000ffd6300130
+invalid-rps-header-sequence|RPSMessage|a55a4b0530000000ffd6300130b6
+rps-wrong-org|RPSMessage|a55a0b0630000000ffd630013077
+rps-reserved-data-byte|RPSMessage|a55a0b0530010000ffd630013077
+1bs-teach-in-as-normal-data|Regular1BSMessage|a55a0b0600000000ffd630013047
+4bs-teach-in-as-normal-data|Regular4BSMessage|a55a0b0701020300ffd63001304e
