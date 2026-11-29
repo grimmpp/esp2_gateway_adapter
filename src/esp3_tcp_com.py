@@ -131,6 +131,7 @@ class TCP2SerialCommunicator(ESP3SerialCommunicator):
                     
                     self.__ser = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
                     self.__ser.connect((self._host, self._port))
+                    self._buffer = bytearray()
                     if self._auto_reconnect:
                         self.__ser.settimeout(self._tcp_connection_timeout)
                     else:
@@ -161,7 +162,7 @@ class TCP2SerialCommunicator(ESP3SerialCommunicator):
                     data = self.__ser.recv(1024)
                     # print(hex(int.from_bytes(data, "big")))
                     if data not in self.KEEP_ALIVE_MESSAGES:
-                        self._buffer = data
+                        self._buffer.extend(data)
                         self.parse()
                     self.last_message_received = time.time()
                         
