@@ -47,6 +47,7 @@ def test_transient_empty_serial_read_does_not_reconnect(monkeypatch, first_read)
         communicator._stop_flag.set()
 
     monkeypatch.setattr(esp3_serial_com.serial, "Serial", FakeSerial)
+    monkeypatch.setattr(esp3_serial_com.os.path, "exists", lambda _path: True)
     communicator = esp3_serial_com.ESP3SerialCommunicator(
         filename="/dev/fake",
         callback=callback,
@@ -59,4 +60,25 @@ def test_transient_empty_serial_read_does_not_reconnect(monkeypatch, first_read)
     assert len(opened) == 1
     assert len(received) == 1
     assert received[0].packet_type == PACKET.RADIO
+
+
+def test_callback_failure_does_not_escape_callback_wrapper(caplog):
+    def failing_callback(_packet):
+        raise RuntimeError("consumer failed")
+
+    communicator = esp3_serial_com.ESP3SerialCommunicator(
+        filename=None,
+        callback=failing_callback,
+        logger=logging.getLogger("test.serial"),
+    )
+
+    communicator._ESP3SerialCommunicator__callback_wrapper(
+        Packet(
+            PACKET.RADIO_ERP1,
+            data=[0xF6, 0x30, 0x00, 0x8B, 0x56, 0x9D, 0x30],
+            optional=[0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0x45, 0x00],
+        )
+    )
+
+    assert "Error while handling received packet" in caplog.text
 

@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.2.24] - 2026-11-29
+
+### Fixed
+
+- Keep the serial reader alive when a consumer callback raises an exception.
+- Keep parsing failures from terminating the serial communication thread.
+- Distinguish transient serial read errors from a missing serial device.
+
+### Tests
+
+- Add regression coverage for failing callbacks and device-read error handling.
+- Add regression coverage for MGW-LAN outgoing RPS telegrams and successful ESP3 ACKs reported by `home-assistant-eltako#185`, `#204`, and `#219`.
+
 ## [0.2.23] - 2026-11-29
 
 ### Fixed

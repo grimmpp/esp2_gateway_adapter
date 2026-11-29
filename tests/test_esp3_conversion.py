@@ -201,3 +201,43 @@ def test_esp2_to_esp3_returns_none_for_generic_esp2_message():
         ESP3SerialCommunicator.convert_esp2_to_esp3_message(ESP2Message(b""))
         is None
     )
+
+
+def test_mgw_lan_rps_command_from_home_assistant_issue_219_is_esp3_radio():
+    """Regression test for grimmpp/home-assistant-eltako#219."""
+    message = RPSMessage(
+        b"\xfe\xca\x78\xe8",
+        0x30,
+        b"\x70",
+        True,
+    )
+
+    packet = ESP3SerialCommunicator.convert_esp2_to_esp3_message(message)
+
+    assert packet.packet_type == PACKET.RADIO
+    assert packet.data == [RORG.RPS, 0x70, 0xFE, 0xCA, 0x78, 0xE8, 0x30]
+    assert packet.optional == [
+        PACKET.RADIO_SUB_TEL,
+        0xFF,
+        0xFF,
+        0xFF,
+        0xFF,
+        0xFF,
+        0x00,
+    ]
+
+
+def test_successful_esp3_ack_is_not_reported_as_conversion_error(caplog):
+    """Regression test for the benign ACK warning in home-assistant-eltako#185/#204."""
+    callbacks = []
+    communicator = ESP3SerialCommunicator(
+        filename=None,
+        callback=callbacks.append,
+        esp2_translation_enabled=True,
+    )
+    packet = _decode_esp3_frame(Packet(PACKET.RESPONSE, data=[RETURN_CODE.OK]))
+
+    communicator._ESP3SerialCommunicator__callback_wrapper(packet)
+
+    assert callbacks == []
+    assert "Cannot convert to esp2 message" not in caplog.text

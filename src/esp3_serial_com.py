@@ -3,6 +3,7 @@ from __future__ import print_function, unicode_literals, division, absolute_impo
 import asyncio
 import datetime
 import logging
+import os
 import serial
 import time
 import threading
@@ -173,6 +174,12 @@ class ESP3SerialCommunicator(Communicator):
     
 
     def __callback_wrapper(self, msg: Packet):
+        try:
+            self.__dispatch(msg)
+        except Exception:
+            self.logger.exception("Error while handling received packet %s", msg)
+
+    def __dispatch(self, msg: Packet):
         if msg.packet_type == PACKET.RESPONSE and msg.data and msg.data[0] != RETURN_CODE.OK:
             try:
                 return_code_name = RETURN_CODE(msg.data[0]).name
@@ -263,9 +270,15 @@ class ESP3SerialCommunicator(Communicator):
                     data = self.__ser.read(16)
                     if data:
                         self._buffer.extend(bytearray(data))
-                except serial.SerialException:
-                    pass
-                self.parse()
+                except serial.SerialException as e:
+                    if self._filename and not os.path.exists(self._filename):
+                        raise
+                    self.logger.warning("Transient serial read error, keeping connection: %s", e)
+                try:
+                    self.parse()
+                except Exception:
+                    self.logger.exception("Error while parsing received data, discarding buffer")
+                    self._buffer = bytearray()
                 time.sleep(0)
 
             except (serial.SerialException, IOError) as e:
